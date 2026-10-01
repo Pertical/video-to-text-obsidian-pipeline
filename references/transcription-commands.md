@@ -45,10 +45,15 @@ Transcribe:
 ```bash
 conda run -n whisper-transcribe mlx_whisper "<audio>.wav" \
   --model mlx-community/whisper-large-v3-turbo \
+  --condition-on-previous-text False \
   --output-format json --output-dir "<output dir>"
 ```
 
 Swap `mlx-community/whisper-large-v3-turbo` for `mlx-community/whisper-large-v3` for the slower/more-accurate variant if that's what the user picked. Model repo names on the MLX community hub do shift over time — if the given one 404s, search `mlx-community` on Hugging Face for the current `whisper-large-v3*` listing rather than guessing further variants.
+
+**Always pass `--condition-on-previous-text False`.** The default (`True`) feeds each window's output back in as a prompt for the next, and on real recordings this can lock the decoder into a loop — it was observed repeating short phrases like "Thank you." for up to 28 minutes straight *over actual ongoing conversation*, not silence, which is easy to mistake for a quiet stretch if you don't check. Disabling it trades a small amount of cross-window coherence for immunity to this failure mode, which is the right trade for an unattended transcription pipeline. This same flag exists in `faster-whisper` (`condition_on_previous_text=False` in the Python calls below) and is worth setting there too.
+
+**After transcribing, scan for hallucination loops before trusting the output**: look for runs of many consecutive segments with identical or near-identical text. A handful of repeats during genuine dead air (silence, hold music) is normal and harmless; dozens of repeats spanning minutes is the loop failure mode above, even with the flag off in rare cases — if you see it, cross-check that stretch against the audio's actual volume (real silence vs. the decoder just stuck) before treating the transcript as reliable, and re-run that segment if needed.
 
 ### NVIDIA GPU (Linux/Windows with CUDA) → `faster-whisper`
 
@@ -57,7 +62,7 @@ pip install faster-whisper
 python3 - <<'EOF'
 from faster_whisper import WhisperModel
 model = WhisperModel("large-v3-turbo", device="cuda", compute_type="float16")
-segments, info = model.transcribe("<audio>.wav", word_timestamps=True)
+segments, info = model.transcribe("<audio>.wav", word_timestamps=True, condition_on_previous_text=False)
 for seg in segments:
     print(f"[{seg.start:.2f}-{seg.end:.2f}] {seg.text}")
 EOF
@@ -74,7 +79,7 @@ pip install faster-whisper
 python3 - <<'EOF'
 from faster_whisper import WhisperModel
 model = WhisperModel("large-v3-turbo", device="cpu", compute_type="int8")
-segments, info = model.transcribe("<audio>.wav", word_timestamps=True)
+segments, info = model.transcribe("<audio>.wav", word_timestamps=True, condition_on_previous_text=False)
 EOF
 ```
 
