@@ -7,12 +7,19 @@ The point is to make a recording actually useful afterward: a call, lecture, stu
 ## What it does
 
 1. Extracts audio from the recording and checks for dead air (recorders often get left running past the real content).
-2. Transcribes locally (Apple Silicon via `mlx-whisper`, NVIDIA GPU via `faster-whisper`, or CPU fallback).
-3. Extracts and visually reviews key frames (screen shares, slides, whiteboards) — keeping only the informative ones.
-4. Writes an Obsidian note that mirrors your vault's existing note conventions (or falls back to a bundled default template if there's no precedent).
-5. Screens out incidental sensitive content (passwords, private messages, financial/legal/health screens) before anything gets embedded.
+2. Transcribes locally (Apple Silicon via `mlx-whisper`, NVIDIA GPU via `faster-whisper`, or CPU fallback), and flags Whisper hallucination loops (the same phrase repeated for minutes over real speech).
+3. Writes raw, `[HH:MM:SS]` timestamped, and JSON transcripts.
+4. Extracts and visually reviews key frames (screen shares, slides, whiteboards), keeping only the informative ones and naming each by its timestamp so it lines up with the transcript.
+5. Writes an Obsidian note that mirrors your vault's existing note conventions (or falls back to a bundled default template if there's no precedent).
+6. Screens out incidental sensitive content (passwords, private messages, financial/legal/health screens) before anything gets embedded.
 
-See [`SKILL.md`](./SKILL.md) for the full pipeline and [`references/`](./references) for the concrete commands and default note template.
+See [`SKILL.md`](./SKILL.md) for the full pipeline, [`references/`](./references) for the concrete commands and default note template, and [`scripts/`](./scripts) for the transcription helpers.
+
+## Requirements
+
+- `ffmpeg` 5.1 or newer
+- Python 3.9+ with one of: `mlx-whisper` (Apple Silicon) or `faster-whisper` (NVIDIA GPU / CPU). The skill checks for an existing install before setting one up.
+- An agent that can read images, so it can review the extracted frames
 
 ## Install
 
@@ -24,6 +31,15 @@ cp -r video-to-text-obsidian-pipeline ~/.claude/skills/
 
 (Or into a project's `.claude/skills/` directory for a project-scoped install.)
 
+## Limitations
+
+- No speaker diarization: who said what is inferred from context and can be wrong.
+- Long recordings on CPU-only machines are slow, sometimes slower than real time.
+
 ## Status
 
 Early / personal-use quality — built from one real workflow, not yet broadly tested. Feedback and PRs welcome.
+
+## License
+
+[MIT](./LICENSE)
