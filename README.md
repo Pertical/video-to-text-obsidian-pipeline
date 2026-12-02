@@ -13,6 +13,8 @@ The point is to make a recording actually useful afterward: a call, lecture, stu
 5. Writes an Obsidian note that mirrors your vault's existing note conventions (or falls back to a bundled default template if there's no precedent), with key points, decisions, and action items cited by `[HH:MM:SS]` so you can check them against the transcript.
 6. Screens out incidental sensitive content (passwords, private messages, financial/legal/health screens) before anything gets embedded.
 
+**See [`examples/`](./examples) for a complete sample note** produced from a demo recording, with its transcripts and kept frames.
+
 See [`SKILL.md`](./SKILL.md) for the full pipeline, [`references/`](./references) for the concrete commands and default note template, and [`scripts/`](./scripts) for the transcription helpers.
 
 ## Requirements

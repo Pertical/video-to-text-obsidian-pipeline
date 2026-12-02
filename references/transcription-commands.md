@@ -104,7 +104,7 @@ CPU transcription of anything over ~30-45 minutes of real content will be slow (
 
 Whisper misspells names and terms it hasn't heard ("Ragunathan", "Thomas" for Tomasz, "Gevector" for pgvector). Both tools accept an `--initial-prompt` listing the right spellings, and it does fix them, **but don't use it in this pipeline.** In testing, the prompt made the decoder invent a long run of filler over a pause, and with the silence filter on it merged the whole transcript into a single segment, which loses the timestamps. Instead:
 
-1. Collect the likely names and terms before transcribing (from the user, the file name, or earlier vault notes with the same people or topic).
+1. Collect the likely names and terms (from the user, the file name, earlier vault notes with the same people or topic, and on-screen text in the frames: slide text and name tags usually have the right spelling).
 2. After transcribing, map the misheard forms to the right ones, and use the right spellings in the note. Replacing them in the transcript files is fine too, but only where the context makes it unambiguous (the transcript's "Thomas" might be a different person).
 3. List any spellings you're unsure of in the final report.
 
@@ -124,11 +124,11 @@ Scene-change detection catches slide/screen transitions; periodic sampling is a 
 ```bash
 cd "<frames dir>"
 
-# Scene-change candidates
-ffmpeg -hide_banner -i "<input video>" -vf "select='gt(scene,0.3)',showinfo" -fps_mode vfr scene_%04d.jpg 2> scene.log
+# Scene-change candidates (threshold: see below)
+ffmpeg -hide_banner -i "<input video>" -vf "select='gt(scene,<threshold>)',showinfo" -fps_mode vfr scene_%04d.jpg 2> scene.log
 
-# Periodic backstop, e.g. one frame per 2 minutes
-ffmpeg -hide_banner -i "<input video>" -vf "fps=1/120,showinfo" sampled_%04d.jpg 2> sampled.log
+# Periodic backstop, one frame every <interval> seconds
+ffmpeg -hide_banner -i "<input video>" -vf "fps=1/<interval>,showinfo" sampled_%04d.jpg 2> sampled.log
 
 # Rename to <kind>_HHMMSS.jpg using the logged timestamps
 for kind in scene sampled; do
@@ -142,6 +142,15 @@ for kind in scene sampled; do
 done
 ```
 
-If the recording was trimmed with `-ss` in step 2, these timestamps are already relative to the original file, so no offset is needed here. Lower the `scene,0.3` threshold (e.g. `0.15`) if a mostly-static screen share produces too few candidates; raise it if a busy screen produces too many near-duplicates. On ffmpeg older than 5.1, use `-vsync vfr` in place of `-fps_mode vfr`.
+**Pick the scene threshold by content.** The score is how much the whole picture changed, so moving from one slide to the next in the same template scores low: about 0.06–0.08 in testing, with the same white background and title position. A threshold of 0.3 missed every slide change and caught only a switch to a dark terminal window.
+
+- Slides, screen shares, documents: `0.05`.
+- Camera video (lecture hall, webcam): `0.3`. Lower thresholds pick up people moving.
+
+If you get hundreds of candidates (a busy screen, a video playing inside the share), raise the threshold step by step; if a section you know had visual changes produced none, lower it.
+
+**Pick the sampling interval by length**, aiming for about 30–40 sampled frames: roughly the duration in seconds divided by 40, kept between 10 and 120 seconds (e.g. 60 s for a 40-minute recording).
+
+If the recording was trimmed with `-ss` in step 2, these timestamps are already relative to the original file, so no offset is needed here. On ffmpeg older than 5.1, use `-vsync vfr` in place of `-fps_mode vfr`.
 
 Review the candidates yourself (read the images directly) and keep only the informative ones — don't keep every extracted frame. When renaming kept frames to descriptive names, keep the timestamp (e.g. `001342 Budget slide.jpg`) so the note can cite the moment.
