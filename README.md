@@ -7,10 +7,10 @@ The point is to make a recording actually useful afterward: a call, lecture, stu
 ## What it does
 
 1. Extracts audio from the recording and checks for dead air (recorders often get left running past the real content).
-2. Transcribes locally (Apple Silicon via `mlx-whisper`, NVIDIA GPU via `faster-whisper`, or CPU fallback), and flags Whisper hallucination loops (the same phrase repeated for minutes over real speech).
-3. Writes raw, `[HH:MM:SS]` timestamped, and JSON transcripts.
+2. Transcribes locally (Apple Silicon via `mlx-whisper`, NVIDIA GPU via `faster-whisper`, or CPU fallback), with settings that stop Whisper from inventing text over silence, then flags anything that slips through: repeat loops, and text placed where the audio is silent.
+3. Writes raw, `[HH:MM:SS]` timestamped, and JSON transcripts, with optional speaker labels from a local diarization model.
 4. Extracts and visually reviews key frames (screen shares, slides, whiteboards), keeping only the informative ones and naming each by its timestamp so it lines up with the transcript.
-5. Writes an Obsidian note that mirrors your vault's existing note conventions (or falls back to a bundled default template if there's no precedent).
+5. Writes an Obsidian note that mirrors your vault's existing note conventions (or falls back to a bundled default template if there's no precedent), with key points, decisions, and action items cited by `[HH:MM:SS]` so you can check them against the transcript.
 6. Screens out incidental sensitive content (passwords, private messages, financial/legal/health screens) before anything gets embedded.
 
 See [`SKILL.md`](./SKILL.md) for the full pipeline, [`references/`](./references) for the concrete commands and default note template, and [`scripts/`](./scripts) for the transcription helpers.
@@ -33,7 +33,8 @@ cp -r video-to-text-obsidian-pipeline ~/.claude/skills/
 
 ## Limitations
 
-- No speaker diarization: who said what is inferred from context and can be wrong.
+- Speaker labels are optional and need a free Hugging Face token for the local pyannote model (see [`references/diarization.md`](./references/diarization.md)). Without them, who said what is inferred from context and can be wrong.
+- Local files only; for a web video, download it first.
 - Long recordings on CPU-only machines are slow, sometimes slower than real time.
 
 ## Status

@@ -34,9 +34,17 @@ ffmpeg -i "<audio>.wav" -ss <start seconds> -t <duration seconds> -c copy "<audi
 
 If you used `-ss`, pass the same value as `--offset` to `write_transcripts.py` (step 4) so the transcript's timestamps still line up with the original recording and its frames.
 
+Then log the shorter pauses in the audio you'll actually transcribe. `write_transcripts.py` uses this log to flag text that Whisper placed in silence:
+
+```bash
+ffmpeg -i "<audio to transcribe>.wav" -af silencedetect=noise=-30dB:d=2 -f null - 2> "<output dir>/silence.log"
+```
+
 ## 3. Transcribe locally
 
-Pick based on the platform check above. In all cases, prefer segment-level timestamps in the output.
+Pick based on the platform check above. In all cases, prefer segment-level timestamps in the output, and pass the language (`en`, `zh`, ...) when you know it rather than relying on auto-detection from the first 30 seconds.
+
+**Whisper invents text over silence.** In testing, a 40-second pause inside an otherwise normal recording came back as the same made-up sentence repeated 7 times, or as YouTube-outro filler ("Thanks for watching! … Subscribe"). Each path below has a setting that prevents this, and step 4 checks for anything that gets through anyway.
 
 ### Apple Silicon (macOS, arm64) → `mlx-whisper`
 
@@ -54,14 +62,18 @@ Transcribe:
 conda run -n whisper-transcribe mlx_whisper "<audio>.wav" \
   --model mlx-community/whisper-large-v3-turbo \
   --condition-on-previous-text False \
+  --word-timestamps True --hallucination-silence-threshold 2 \
+  --language <code> \
   --output-format json --output-dir "<output dir>"
 ```
 
+`--hallucination-silence-threshold 2` (which needs `--word-timestamps True`) skips silent gaps longer than 2 seconds when it finds a likely hallucination there. In testing, it removed the invented text over a pause and kept all the real speech.
+
 Swap `mlx-community/whisper-large-v3-turbo` for `mlx-community/whisper-large-v3` for the slower/more-accurate variant if that's what the user picked. Model repo names on the MLX community hub do shift over time — if the given one 404s, search `mlx-community` on Hugging Face for the current `whisper-large-v3*` listing rather than guessing further variants.
 
-**Always pass `--condition-on-previous-text False`.** The default (`True`) feeds each window's output back in as a prompt for the next, and on real recordings this can lock the decoder into a loop — it was observed repeating short phrases like "Thank you." for up to 28 minutes straight *over actual ongoing conversation*, not silence, which is easy to mistake for a quiet stretch if you don't check. Disabling it trades a small amount of cross-window coherence for immunity to this failure mode, which is the right trade for an unattended transcription pipeline. This same flag exists in `faster-whisper` (`condition_on_previous_text=False` in the Python calls below) and is worth setting there too.
+**Always pass `--condition-on-previous-text False`.** The default (`True`) feeds each window's output back in as a prompt for the next, and on real recordings this can lock the decoder into a loop — it was observed repeating short phrases like "Thank you." for up to 28 minutes straight *over actual ongoing conversation*, not silence, which is easy to mistake for a quiet stretch if you don't check. Disabling it trades a small amount of cross-window coherence for immunity to this failure mode, which is the right trade for an unattended transcription pipeline. The bundled faster-whisper script sets the same option (`condition_on_previous_text=False`).
 
-**After transcribing, scan for hallucination loops before trusting the output.** `write_transcripts.py` (step 4) does this for you and prints any long runs of near-identical segments. A handful of repeats during genuine dead air (silence, hold music) is normal and harmless; dozens of repeats spanning minutes is the loop failure mode above, which can still happen in rare cases even with the flag off. If you see it, cross-check that stretch against the audio's actual volume (real silence vs. the decoder just stuck) before treating the transcript as reliable, and re-run that segment if needed.
+**After transcribing, scan for hallucinations before trusting the output.** `write_transcripts.py` (step 4) does this for you: it prints runs of near-identical segments and, with the silence log, text placed in silent audio. A handful of repeats during genuine dead air (silence, hold music) is normal and harmless; dozens of repeats spanning minutes is the loop failure mode above, which can still happen in rare cases even with the flag off. If you see it, cross-check that stretch against the audio's actual volume (real silence vs. the decoder just stuck) before treating the transcript as reliable, and re-run that segment if needed.
 
 The mlx-whisper JSON lands in `<output dir>/<audio basename>.json`; hand that to step 4.
 
@@ -75,7 +87,7 @@ python3 <skill dir>/scripts/transcribe_faster_whisper.py "<audio>.wav" "<output 
   --model large-v3-turbo --device cuda
 ```
 
-(`--compute-type int8_float16` if VRAM is tight.) The script sets `condition_on_previous_text=False` and prints segments as it goes, so progress is visible on long files.
+(`--compute-type int8_float16` if VRAM is tight; add `--language <code>` when known.) The script sets `condition_on_previous_text=False`, turns on faster-whisper's built-in silence filter (`vad_filter`), and prints segments as it goes, so progress is visible on long files. In testing, the silence filter removed all invented text over a pause without losing speech. Pass `--no-vad` only if it's dropping quiet speech, e.g. a faint far-end voice on a call.
 
 ### CPU-only fallback (any platform) → `faster-whisper` on CPU
 
@@ -88,13 +100,22 @@ python3 <skill dir>/scripts/transcribe_faster_whisper.py "<audio>.wav" "<output 
 
 CPU transcription of anything over ~30-45 minutes of real content will be slow (potentially longer than the recording itself) — set expectations with the user accordingly, and lean harder on trimming dead air first. `--model medium` or `small` is a reasonable speed trade on CPU for clear, single-speaker audio.
 
+### Names and jargon: fix them afterward, not with a prompt
+
+Whisper misspells names and terms it hasn't heard ("Ragunathan", "Thomas" for Tomasz, "Gevector" for pgvector). Both tools accept an `--initial-prompt` listing the right spellings, and it does fix them, **but don't use it in this pipeline.** In testing, the prompt made the decoder invent a long run of filler over a pause, and with the silence filter on it merged the whole transcript into a single segment, which loses the timestamps. Instead:
+
+1. Collect the likely names and terms before transcribing (from the user, the file name, or earlier vault notes with the same people or topic).
+2. After transcribing, map the misheard forms to the right ones, and use the right spellings in the note. Replacing them in the transcript files is fine too, but only where the context makes it unambiguous (the transcript's "Thomas" might be a different person).
+3. List any spellings you're unsure of in the final report.
+
 ## 4. Write the transcript artifacts (any platform, standard library only)
 
 ```bash
-python3 <skill dir>/scripts/write_transcripts.py "<result>.json" "<attachments dir>" [--offset <seconds trimmed from start>]
+python3 <skill dir>/scripts/write_transcripts.py "<result>.json" "<attachments dir>" \
+  --silence-log "<output dir>/silence.log" [--offset <seconds trimmed from start>]
 ```
 
-This writes `Raw Transcript.md`, `Timestamped Transcript.md` (`[HH:MM:SS]` per segment), and `Transcription Results.json` into the attachments folder, and prints the segment count, speech span, language, and any suspected hallucination loops. Copy that summary into the `Transcription Metadata` note together with the model/settings and the file-vs-content duration from step 2.
+This writes `Raw Transcript.md`, `Timestamped Transcript.md` (`[HH:MM:SS]` per segment, with speaker labels if you ran `references/diarization.md`), and `Transcription Results.json` into the attachments folder. It prints the segment count, speech span, and language, plus two checks: runs of near-identical segments (decoder loops) and segments that start in, and mostly sit inside, silent audio. Listen to or skip flagged stretches, keep their content out of the note, and mention them in the metadata. Copy that summary into the `Transcription Metadata` note together with the model/settings and the file-vs-content duration from step 2.
 
 ## 5. Extract candidate frames (any platform, needs `ffmpeg` ≥ 5.1)
 
