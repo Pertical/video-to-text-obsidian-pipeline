@@ -9,7 +9,7 @@ Diarization is optional and takes one-time setup that only the user can do, so o
 `pyannote/speaker-diarization-community-1` runs locally. It needs Python 3.11+, `ffmpeg`, and a Hugging Face account:
 
 1. Accept the model's conditions at <https://hf.co/pyannote/speaker-diarization-community-1>.
-2. Create an access token at <https://hf.co/settings/tokens> and export it as `HF_TOKEN`. Don't write the token into notes, scripts, or the vault.
+2. Create a read token at <https://hf.co/settings/tokens>. Either export it as `HF_TOKEN` or store it with `hf auth login` (which saves it to `~/.cache/huggingface/token`). Don't write the token into notes, scripts, or the vault.
 3. Install into its own environment (check for an existing one first): `pip install pyannote.audio`.
 
 **Use only the local `community-1` pipeline.** pyannote also offers `speaker-diarization-precision-2`, which looks like the same API but sends the audio to pyannoteAI's servers. That breaks this skill's no-upload rule; don't use it unless the user explicitly asks.
@@ -26,7 +26,8 @@ from pyannote.audio import Pipeline
 
 audio, rttm = sys.argv[1], sys.argv[2]
 pipeline = Pipeline.from_pretrained(
-    "pyannote/speaker-diarization-community-1", token=os.environ["HF_TOKEN"]
+    # None falls back to the token saved by `hf auth login`
+    "pyannote/speaker-diarization-community-1", token=os.environ.get("HF_TOKEN")
 )
 if torch.cuda.is_available():
     pipeline.to(torch.device("cuda"))

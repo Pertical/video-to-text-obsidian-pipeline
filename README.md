@@ -41,7 +41,7 @@ cp -r video-to-text-obsidian-pipeline ~/.claude/skills/
 
 ## Status
 
-Early / personal-use quality — built from one real workflow, not yet broadly tested. Feedback and PRs welcome.
+Early, but tested end to end: on Apple Silicon (mlx-whisper) with a synthetic demo recording, and on an NVIDIA RTX 4070 Ti (faster-whisper) with real meeting recordings of 39 minutes and 3 hours, including mixed-language audio, an hour of dead air, and a recording that was never finalized. Speaker labels (pyannote) are checked against the current API but haven't been run end to end yet. Feedback and PRs welcome.
 
 ## License
 
