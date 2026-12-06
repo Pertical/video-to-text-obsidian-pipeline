@@ -1,47 +1,101 @@
 # video-to-text-obsidian-pipeline
 
-A [Claude Code](https://claude.com/claude-code) skill that turns a local recording's audio and key frames into a well-structured, searchable Obsidian note plus a companion transcript/attachments folder — using local speech-to-text, with no cloud upload of the source file.
+A [Claude Code](https://claude.com/claude-code) skill that turns a recording (a call, lecture, study session, interview, or screencast) into a searchable Obsidian note. Transcription runs on your own machine, and the recording is never uploaded.
 
-The point is to make a recording actually useful afterward: a call, lecture, study session, interview, or screencast turns into a note you'll actually search and reuse, instead of an hour of footage nobody re-watches.
+You get two things in your vault:
 
-## What it does
+- **A note** with a summary, key points, decisions, action items, and open questions. Each point is cited with a `[HH:MM:SS]` timestamp, so you can check it against the transcript.
+- **An attachments folder** with the raw and timestamped transcripts, plus a few screenshots of the key moments (slides, documents, shared screens).
 
-1. Extracts audio from the recording and checks for dead air (recorders often get left running past the real content).
-2. Transcribes locally (Apple Silicon via `mlx-whisper`, NVIDIA GPU via `faster-whisper`, or CPU fallback), with settings that stop Whisper from inventing text over silence, then flags anything that slips through: repeat loops, and text placed where the audio is silent.
-3. Writes raw, `[HH:MM:SS]` timestamped, and JSON transcripts, with optional speaker labels from a local diarization model.
-4. Picks a reviewable set of candidate frames (the biggest visual changes plus periodic samples, with contact sheets for quick triage), keeping only the informative ones and naming each by its timestamp so it lines up with the transcript.
-5. Writes an Obsidian note that mirrors your vault's existing note conventions (or falls back to a bundled default template if there's no precedent), with key points, decisions, and action items cited by `[HH:MM:SS]` so you can check them against the transcript.
-6. Screens out incidental sensitive content (passwords, private messages, financial/legal/health screens) before anything gets embedded.
-
-**See [`examples/`](./examples) for a complete sample note** produced from a demo recording, with its transcripts and kept frames.
-
-See [`SKILL.md`](./SKILL.md) for the full pipeline, [`references/`](./references) for the concrete commands and default note template, and [`scripts/`](./scripts) for the transcription helpers.
-
-## Requirements
-
-- `ffmpeg` 5.1 or newer
-- Python 3.9+ with one of: `mlx-whisper` (Apple Silicon) or `faster-whisper` (NVIDIA GPU / CPU). The skill checks for an existing install before setting one up. On NVIDIA without a system CUDA toolkit, faster-whisper also needs the pip CUDA 12 libraries (see [`references/transcription-commands.md`](./references/transcription-commands.md)).
-- An agent that can read images, so it can review the extracted frames
+See [`examples/`](./examples) for a complete note made from a short demo recording.
 
 ## Install
 
-Copy this folder into your Claude Code skills directory:
+Clone the repo into your Claude Code skills folder:
 
 ```bash
-cp -r video-to-text-obsidian-pipeline ~/.claude/skills/
+git clone https://github.com/Pertical/video-to-text-obsidian-pipeline.git ~/.claude/skills/video-to-text-obsidian-pipeline
 ```
 
-(Or into a project's `.claude/skills/` directory for a project-scoped install.)
+For a single project, clone it into that project's `.claude/skills/` folder instead.
 
-## Limitations
+## Use
 
-- Speaker labels are optional and need a free Hugging Face token for the local pyannote model (see [`references/diarization.md`](./references/diarization.md)). Without them, who said what is inferred from context and can be wrong.
-- Local files only; for a web video, download it first.
-- Long recordings on CPU-only machines are slow, sometimes slower than real time.
+Ask Claude Code in plain language, for example:
 
-## Status
+> Turn `~/Movies/2026-03-14 standup.mov` into a note in my Obsidian vault at `~/Notes`.
 
-Early, but tested end to end: on Apple Silicon (mlx-whisper) with a synthetic demo recording, and on an NVIDIA RTX 4070 Ti (faster-whisper) with real meeting recordings of 39 minutes and 3 hours, including mixed-language audio, an hour of dead air, and a recording that was never finalized. Speaker labels (pyannote) are checked against the current API but haven't been run end to end yet. Feedback and PRs welcome.
+> Transcribe this lecture recording and file it with my other course notes.
+
+The skill does the rest:
+
+1. **Learns your vault's style.** It reads a few of your existing notes and copies their format, folders, and file names. If there's nothing similar yet, it uses a default template and tells you.
+2. **Checks with you first.** It confirms the speed vs. accuracy trade-off and how long the job will take before starting anything slow.
+3. **Transcribes locally.** It extracts the audio, skips dead air (for example, a recorder left running after the meeting ended), and transcribes with Whisper.
+4. **Reviews the video.** It picks screenshots worth keeping and leaves out private screens.
+5. **Writes and files the note,** then reports anything you should double-check, such as uncertain names or content it left out.
+
+If a note for that recording already exists, it asks before writing instead of creating a duplicate.
+
+## Requirements
+
+| Your machine | Speech-to-text engine it uses |
+|---|---|
+| Apple Silicon Mac | `mlx-whisper` |
+| NVIDIA GPU (Linux or Windows) | `faster-whisper` on the GPU. On an RTX 4070 Ti, a 40-minute meeting takes about 25 seconds. |
+| Anything else | `faster-whisper` on the CPU. This works, but long recordings can take longer than the recording itself. |
+
+All setups also need:
+
+- `ffmpeg` and `ffprobe`
+- Python 3.9 or newer
+- a Claude model that can read images (to review screenshots)
+
+The skill checks for an existing install before setting anything up. On NVIDIA machines without a system CUDA toolkit, faster-whisper needs two extra pip packages; the fix is in [`references/transcription-commands.md`](./references/transcription-commands.md).
+
+## Privacy
+
+- **The recording stays on your machine.** Transcription and screenshot review are local. Only the note and its attachments end up in your vault, and they're shared only as far as your vault already is.
+- **Sensitive screens are kept out.** Passwords, API keys, private messages, and financial, health, or legal screens are excluded from the note, as are unrelated windows (your desktop, file browser, other apps). The note says what was left out.
+- **Optional speaker labels are local too.** They use pyannote's local model, never its cloud service.
+
+## Known limitations
+
+- **No speaker labels by default.** Who said what is inferred from context and can be wrong. Optional labels need a free Hugging Face account ([`references/diarization.md`](./references/diarization.md)). This part is checked against the current pyannote API but hasn't been run end to end.
+- **Casual conversation often comes out lowercase with little punctuation.** The words are right, and the note itself is written in normal prose.
+- **Local files only.** For a YouTube or Zoom cloud link, download the file first.
+- **Unfinished recordings can't be read.** If a recorder crashed before it finished saving, the file is unreadable (the error says `moov atom not found`). The skill tells you and points to a recovery tool.
+
+## How it holds up
+
+Tested end to end on:
+
+- **Apple Silicon** with a synthetic demo.
+- **An NVIDIA RTX 4070 Ti** with real meetings of 39 minutes and 3 hours, including:
+  - mixed Chinese and English speech;
+  - an hour of dead air at the end of a recording;
+  - a recording that was never finalized.
+
+Whisper has three well-known failure modes:
+
+- it invents text during silence;
+- it gets stuck repeating a phrase;
+- it silently translates speech when it guesses the language wrong.
+
+The skill uses settings that prevent these, and the transcript step flags anything that slips through. [`references/transcription-commands.md`](./references/transcription-commands.md) explains each setting and the test results behind it.
+
+## What's in this repo
+
+| Path | What it is |
+|---|---|
+| [`SKILL.md`](./SKILL.md) | The instructions Claude follows |
+| [`references/`](./references) | Exact commands for each platform, the default note template, and optional speaker labels |
+| [`scripts/`](./scripts) | Helpers for transcription, transcript files and hallucination checks, picking screenshots, and merging speaker labels |
+| [`examples/`](./examples) | A sample note with its attachments, and the script that builds the demo recording |
+
+## Contributing
+
+This is an early-stage project, built from real use. Issues and PRs are welcome, especially reports from setups not listed above.
 
 ## License
 
