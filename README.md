@@ -9,7 +9,7 @@ The point is to make a recording actually useful afterward: a call, lecture, stu
 1. Extracts audio from the recording and checks for dead air (recorders often get left running past the real content).
 2. Transcribes locally (Apple Silicon via `mlx-whisper`, NVIDIA GPU via `faster-whisper`, or CPU fallback), with settings that stop Whisper from inventing text over silence, then flags anything that slips through: repeat loops, and text placed where the audio is silent.
 3. Writes raw, `[HH:MM:SS]` timestamped, and JSON transcripts, with optional speaker labels from a local diarization model.
-4. Extracts and visually reviews key frames (screen shares, slides, whiteboards), keeping only the informative ones and naming each by its timestamp so it lines up with the transcript.
+4. Picks a reviewable set of candidate frames (the biggest visual changes plus periodic samples, with contact sheets for quick triage), keeping only the informative ones and naming each by its timestamp so it lines up with the transcript.
 5. Writes an Obsidian note that mirrors your vault's existing note conventions (or falls back to a bundled default template if there's no precedent), with key points, decisions, and action items cited by `[HH:MM:SS]` so you can check them against the transcript.
 6. Screens out incidental sensitive content (passwords, private messages, financial/legal/health screens) before anything gets embedded.
 
@@ -20,7 +20,7 @@ See [`SKILL.md`](./SKILL.md) for the full pipeline, [`references/`](./references
 ## Requirements
 
 - `ffmpeg` 5.1 or newer
-- Python 3.9+ with one of: `mlx-whisper` (Apple Silicon) or `faster-whisper` (NVIDIA GPU / CPU). The skill checks for an existing install before setting one up.
+- Python 3.9+ with one of: `mlx-whisper` (Apple Silicon) or `faster-whisper` (NVIDIA GPU / CPU). The skill checks for an existing install before setting one up. On NVIDIA without a system CUDA toolkit, faster-whisper also needs the pip CUDA 12 libraries (see [`references/transcription-commands.md`](./references/transcription-commands.md)).
 - An agent that can read images, so it can review the extracted frames
 
 ## Install

@@ -31,7 +31,7 @@ import shutil
 
 LOOP_MIN_SEGMENTS = 4     # this many near-identical segments in a row...
 LOOP_MIN_SECONDS = 15.0   # ...spanning at least this long gets flagged
-SILENT_FRACTION = 0.8     # segments at least this much inside silence get flagged
+MIN_VOICED_PER_WORD = 0.05  # seconds of non-silent audio per word; real speech is ~0.1+
 
 
 def hms(seconds):
@@ -82,15 +82,18 @@ def read_silences(path):
 
 
 def find_text_in_silence(segments, silences, offset):
+    """Flag segments with too little non-silent audio to hold their words.
+
+    Segment boundaries are loose (one segment can span a long pause around
+    a few real words), so this compares voiced time to word count rather
+    than asking whether the segment is mostly silent.
+    """
     flagged = []
     for s in segments:
         start, end = s["start"] - offset, s["end"] - offset
-        length = max(end - start, 1e-6)
         silent = sum(max(0.0, min(end, b) - max(start, a)) for a, b in silences)
-        # Also require the segment to start in silence: real speech whose end
-        # timestamp overshoots into a following pause shouldn't be flagged.
-        starts_silent = any(a + 0.5 <= start < b for a, b in silences)
-        if starts_silent and silent / length >= SILENT_FRACTION:
+        voiced = (end - start) - silent
+        if voiced < MIN_VOICED_PER_WORD * max(len(s["text"].split()), 1):
             flagged.append(s)
     return flagged
 

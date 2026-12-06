@@ -16,6 +16,8 @@ ffmpeg -i "<input video>" -vn -ac 1 -ar 16000 -c:a pcm_s16le "<audio>.wav"
 
 Mono, 16kHz is what every Whisper variant expects internally anyway — extracting at that rate avoids a resample step and keeps the intermediate file small.
 
+If `ffmpeg`/`ffprobe` fails with **`moov atom not found`**, the recording was never finalized. The recorder crashed, the machine slept, or the app was force-quit mid-recording, so the `.mov`/`.mp4` index is missing. Nothing in this pipeline can read it. Tell the user rather than retrying. Recovery is sometimes possible with [untrunc](https://github.com/anthwlock/untrunc) plus a healthy recording from the same recorder and settings, but that's their call. Recording to MKV, or OBS's hybrid/fragmented MP4, avoids this in future.
+
 ## 2. Check real content length vs. file length
 
 Recorders often get left running. Before transcribing the whole file, check for a long silent tail:
@@ -87,7 +89,14 @@ python3 <skill dir>/scripts/transcribe_faster_whisper.py "<audio>.wav" "<output 
   --model large-v3-turbo --device cuda
 ```
 
-(`--compute-type int8_float16` if VRAM is tight; add `--language <code>` when known.) The script sets `condition_on_previous_text=False`, turns on faster-whisper's built-in silence filter (`vad_filter`), and prints segments as it goes, so progress is visible on long files. In testing, the silence filter removed all invented text over a pause without losing speech. Pass `--no-vad` only if it's dropping quiet speech, e.g. a faint far-end voice on a call.
+**If it fails with `Library libcublas.so.12 is not found` (or a cuDNN error)**, the GPU is fine; ctranslate2 just can't find CUDA 12 cuBLAS and cuDNN 9. On a machine without a system CUDA toolkit this is the usual case. Install them into the same environment and point the loader at them (note `__path__[0]`: these are namespace packages, so the `__file__`-based snippet you may find online fails):
+
+```bash
+pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
+export LD_LIBRARY_PATH=$(python3 -c "import nvidia.cublas.lib, nvidia.cudnn.lib; print(nvidia.cublas.lib.__path__[0] + ':' + nvidia.cudnn.lib.__path__[0])")
+```
+
+(`--compute-type int8_float16` if VRAM is tight; add `--language <code>` when known.) On an RTX 4070 Ti, large-v3-turbo transcribed a 39-minute meeting in 25 s. The script sets `condition_on_previous_text=False`, turns on faster-whisper's built-in silence filter (`vad_filter`), and prints segments as it goes, so progress is visible on long files. In testing, the silence filter removed all invented text over a pause without losing speech. Pass `--no-vad` only if it's dropping quiet speech, e.g. a faint far-end voice on a call.
 
 ### CPU-only fallback (any platform) → `faster-whisper` on CPU
 
@@ -99,6 +108,10 @@ python3 <skill dir>/scripts/transcribe_faster_whisper.py "<audio>.wav" "<output 
 ```
 
 CPU transcription of anything over ~30-45 minutes of real content will be slow (potentially longer than the recording itself) — set expectations with the user accordingly, and lean harder on trimming dead air first. `--model medium` or `small` is a reasonable speed trade on CPU for clear, single-speaker audio.
+
+### Expect lowercase, unpunctuated text on conversational audio
+
+Casual conversation often comes back all lowercase with almost no punctuation ("hello hello oh good morning professor how are you"). On a real 39-minute meeting this happened with every setting tried: turbo and large-v3, with and without the silence filter, and with `condition_on_previous_text` on or off. A punctuated "style" prompt ("Hello, everyone. Let's get started.") brings back some punctuation, but it dropped about 2.5% of the words and produced 64-second segments, so it isn't worth it. The words are right; keep the transcript as is and write the note in normal prose.
 
 ### Names and jargon: fix them afterward, not with a prompt
 
@@ -117,40 +130,16 @@ python3 <skill dir>/scripts/write_transcripts.py "<result>.json" "<attachments d
 
 This writes `Raw Transcript.md`, `Timestamped Transcript.md` (`[HH:MM:SS]` per segment, with speaker labels if you ran `references/diarization.md`), and `Transcription Results.json` into the attachments folder. It prints the segment count, speech span, and language, plus two checks: runs of near-identical segments (decoder loops) and segments that start in, and mostly sit inside, silent audio. Listen to or skip flagged stretches, keep their content out of the note, and mention them in the metadata. Copy that summary into the `Transcription Metadata` note together with the model/settings and the file-vs-content duration from step 2.
 
-## 5. Extract candidate frames (any platform, needs `ffmpeg` ≥ 5.1)
-
-Scene-change detection catches slide/screen transitions; periodic sampling is a backstop for content that changes gradually (e.g. someone scrolling through a document) or barely at all. Both commands log each frame's timestamp through `showinfo`, and the rename loop puts that timestamp in the filename, so every frame can be matched to the same `[HH:MM:SS]` in the timestamped transcript:
+## 5. Extract candidate frames (any platform, needs `ffmpeg`)
 
 ```bash
-cd "<frames dir>"
-
-# Scene-change candidates (threshold: see below)
-ffmpeg -hide_banner -i "<input video>" -vf "select='gt(scene,<threshold>)',showinfo" -fps_mode vfr scene_%04d.jpg 2> scene.log
-
-# Periodic backstop, one frame every <interval> seconds
-ffmpeg -hide_banner -i "<input video>" -vf "fps=1/<interval>,showinfo" sampled_%04d.jpg 2> sampled.log
-
-# Rename to <kind>_HHMMSS.jpg using the logged timestamps
-for kind in scene sampled; do
-  i=1
-  grep -o 'pts_time:[0-9.]*' "$kind.log" | cut -d: -f2 | while read -r t; do
-    s=${t%.*}
-    mv "$(printf '%s_%04d.jpg' "$kind" "$i")" \
-       "$(printf '%s_%02d%02d%02d.jpg' "$kind" $((s/3600)) $((s%3600/60)) $((s%60)))"
-    i=$((i+1))
-  done
-done
+python3 <skill dir>/scripts/extract_frames.py "<input video>" "<frames dir>"
 ```
 
-**Pick the scene threshold by content.** The score is how much the whole picture changed, so moving from one slide to the next in the same template scores low: about 0.06–0.08 in testing, with the same white background and title position. A threshold of 0.3 missed every slide change and caught only a switch to a dark terminal window.
+The script scores every frame for visual change once (on a downscaled 2 fps copy, so it's fast: about 15 s for a 39-minute 720p recording). It keeps the 40 biggest changes, spaced at least 20 s apart, plus 20 evenly spaced samples, and extracts those at full resolution as `scene_HHMMSS.jpg` / `sampled_HHMMSS.jpg`. The timestamps match the `[HH:MM:SS]` in the timestamped transcript. Timestamps are relative to the original file, so a `-ss` trim in step 2 needs no offset here.
 
-- Slides, screen shares, documents: `0.05`.
-- Camera video (lecture hall, webcam): `0.3`. Lower thresholds pick up people moving.
+It uses a fixed budget instead of a threshold because no single threshold works across recordings. In testing, moving between slides in the same template scored about 0.07, while a real 39-minute screen recording (scrolling documents, a webcam tile, window switches) had 787 frames above 0.05 and 33 above 0.3. Raise `--budget` and `--samples` for long, visually busy recordings (e.g. a 3-hour lecture with many slides); lower `--min-gap` for fast slide decks.
 
-If you get hundreds of candidates (a busy screen, a video playing inside the share), raise the threshold step by step; if a section you know had visual changes produced none, lower it.
+**Review the contact sheets first.** The script also writes `sheet_NN.jpg`: 16 candidates per image in time order, with the matching filenames printed. Skim the sheets, then open only the promising frames at full size. That's about 4 sheet reads instead of 60 single-frame reads for an hour of video. Keep only frames that add information beyond the transcript (slides, equations, tables, documents being discussed, name tags). Give kept frames descriptive names that keep the timestamp prefix (e.g. `001342 Budget slide.jpg`), and discard the rest.
 
-**Pick the sampling interval by length**, aiming for about 30–40 sampled frames: roughly the duration in seconds divided by 40, kept between 10 and 120 seconds (e.g. 60 s for a 40-minute recording).
-
-If the recording was trimmed with `-ss` in step 2, these timestamps are already relative to the original file, so no offset is needed here. On ffmpeg older than 5.1, use `-vsync vfr` in place of `-fps_mode vfr`.
-
-Review the candidates yourself (read the images directly) and keep only the informative ones — don't keep every extracted frame. When renaming kept frames to descriptive names, keep the timestamp (e.g. `001342 Budget slide.jpg`) so the note can cite the moment.
+Full-screen recordings capture more than the shared window: the desktop, file browsers, other apps, notifications. Treat all of that as incidental (see the privacy rules in `SKILL.md`).

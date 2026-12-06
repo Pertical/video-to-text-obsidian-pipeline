@@ -7,7 +7,7 @@ The input is a synthetic 64-second screen share of a two-person call, made by [`
 - **Misheard names and terms.** Whisper wrote "Ragunathan", "GVECTOR", "Tomáš", and "helm shot". They were corrected using the spellings on the slides, and the metadata lists each correction.
 - **A 40-second stretch where nobody talks.** Without the silence settings, Whisper filled it with invented sentences. With them, nothing was placed there.
 - **A sensitive frame.** A terminal briefly prints a `.env` file with a (fake) API key. The frame was excluded, and the note says so.
-- **Slides in the same template.** These score only about 0.07 on ffmpeg's scene-change detection, so the default 0.3 threshold missed them; 0.05 caught every change.
+- **Slides in the same template.** These score only about 0.07 on ffmpeg's scene-change detection, so a fixed 0.3 threshold missed them. (This example's frames were picked with a fixed 0.05 threshold; the skill now uses `scripts/extract_frames.py`, which picks a budget of the biggest changes instead, because real recordings needed very different thresholds.)
 
 To rebuild the input recording (macOS only):
 
