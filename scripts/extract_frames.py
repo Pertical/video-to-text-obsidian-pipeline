@@ -17,6 +17,10 @@ Needs ffmpeg/ffprobe on PATH. Standard library only.
 
 Usage:
   python3 extract_frames.py <video> <frames dir> [--budget 40] [--min-gap 20] [--samples 20]
+      [--start SECONDS] [--end SECONDS]
+
+--start/--end limit picks to the real content (same range as the trimmed
+audio), so samples don't land in a recorder's dead lead-in or tail.
 """
 import argparse
 import os
@@ -56,7 +60,8 @@ def scene_scores(video):
     return scores
 
 
-def pick(scores, total, budget, min_gap, samples):
+def pick(scores, start, end, budget, min_gap, samples):
+    scores = [(t, score) for t, score in scores if start <= t <= end]
     chosen = []
     for t, score in sorted(scores, key=lambda x: -x[1]):
         if len(chosen) >= budget or score <= 0:
@@ -65,9 +70,9 @@ def pick(scores, total, budget, min_gap, samples):
             chosen.append((t, "scene"))
     # Periodic samples catch slow changes (scrolling, gradual edits)
     # and stretches where nothing scores high.
-    step = total / (samples + 1)
+    step = (end - start) / (samples + 1)
     for i in range(1, samples + 1):
-        t = i * step
+        t = start + i * step
         if all(abs(t - c) >= min_gap / 4 for c, _ in chosen):
             chosen.append((t, "sampled"))
     return sorted(chosen)
@@ -80,12 +85,15 @@ def main():
     p.add_argument("--budget", type=int, default=40, help="max scene-change frames")
     p.add_argument("--min-gap", type=float, default=20.0, help="seconds between scene frames")
     p.add_argument("--samples", type=int, default=20, help="evenly spaced frames")
+    p.add_argument("--start", type=float, default=0.0, help="ignore frames before this second")
+    p.add_argument("--end", type=float, default=None, help="ignore frames after this second")
     args = p.parse_args()
 
     os.makedirs(args.out_dir, exist_ok=True)
     total = duration(args.video)
     scores = scene_scores(args.video)
-    chosen = pick(scores, total, args.budget, args.min_gap, args.samples)
+    end = min(args.end, total) if args.end is not None else total
+    chosen = pick(scores, args.start, end, args.budget, args.min_gap, args.samples)
 
     paths = []
     for t, kind in chosen:

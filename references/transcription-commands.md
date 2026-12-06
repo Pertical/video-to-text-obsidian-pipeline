@@ -44,7 +44,13 @@ ffmpeg -i "<audio to transcribe>.wav" -af silencedetect=noise=-30dB:d=2 -f null 
 
 ## 3. Transcribe locally
 
-Pick based on the platform check above. In all cases, prefer segment-level timestamps in the output, and pass the language (`en`, `zh`, ...) when you know it rather than relying on auto-detection from the first 30 seconds.
+Pick based on the platform check above. In all cases, prefer segment-level timestamps in the output.
+
+**Language: Whisper translates when it guesses wrong.** By default, Whisper detects the language once, from the first 30 seconds, and uses it for the whole file. On a real 3-hour meeting that opened with a minute of Chinese small talk and then ran in English, it wrote the *entire* meeting as Chinese translations of the English speech. The output gave no sign of this, and those stretches also produced three hallucination loops. So:
+
+- **faster-whisper:** the bundled script re-detects the language per 30-second window by default (`multilingual=True`). On that meeting this gave verbatim English, kept the Chinese opening as Chinese, had no loops, and ran twice as fast. Pass `--language <code>` only when the whole recording is in one known language.
+- **mlx-whisper** has no per-window option. Pass `--language` with the main spoken language. For a recording that really mixes languages, consider the faster-whisper script on CPU, or transcribe the sections separately.
+- **Always spot-check:** read a few lines from the start, middle, and end of the transcript. If the text is in a language the participants weren't speaking at that point (frames and context usually make this obvious), it's a translation; redo it with the right language setting.
 
 **Whisper invents text over silence.** In testing, a 40-second pause inside an otherwise normal recording came back as the same made-up sentence repeated 7 times, or as YouTube-outro filler ("Thanks for watching! … Subscribe"). Each path below has a setting that prevents this, and step 4 checks for anything that gets through anyway.
 
@@ -133,8 +139,10 @@ This writes `Raw Transcript.md`, `Timestamped Transcript.md` (`[HH:MM:SS]` per s
 ## 5. Extract candidate frames (any platform, needs `ffmpeg`)
 
 ```bash
-python3 <skill dir>/scripts/extract_frames.py "<input video>" "<frames dir>"
+python3 <skill dir>/scripts/extract_frames.py "<input video>" "<frames dir>" [--start <s> --end <s>]
 ```
+
+Pass `--start`/`--end` with the real-content range from step 2 (the same range you trimmed the audio to); otherwise samples land in the dead lead-in or tail. On a 3-hour recording with a 65-minute dead tail, a third of the samples would have been empty desktop.
 
 The script scores every frame for visual change once (on a downscaled 2 fps copy, so it's fast: about 15 s for a 39-minute 720p recording). It keeps the 40 biggest changes, spaced at least 20 s apart, plus 20 evenly spaced samples, and extracts those at full resolution as `scene_HHMMSS.jpg` / `sampled_HHMMSS.jpg`. The timestamps match the `[HH:MM:SS]` in the timestamped transcript. Timestamps are relative to the original file, so a `-ss` trim in step 2 needs no offset here.
 

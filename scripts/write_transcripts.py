@@ -30,7 +30,8 @@ import re
 import shutil
 
 LOOP_MIN_SEGMENTS = 4     # this many near-identical segments in a row...
-LOOP_MIN_SECONDS = 15.0   # ...spanning at least this long gets flagged
+LOOP_MIN_SECONDS = 15.0   # ...spanning at least this long gets flagged,
+LOOP_ANY_SPAN = 8         # and this many gets flagged however short the span
 MIN_VOICED_PER_WORD = 0.05  # seconds of non-silent audio per word; real speech is ~0.1+
 
 
@@ -57,7 +58,8 @@ def find_loops(segments):
             j += 1
         count = j - i + 1
         span = segments[j]["end"] - segments[i]["start"]
-        if key and count >= LOOP_MIN_SEGMENTS and span >= LOOP_MIN_SECONDS:
+        if key and (count >= LOOP_ANY_SPAN
+                    or (count >= LOOP_MIN_SEGMENTS and span >= LOOP_MIN_SECONDS)):
             loops.append((segments[i]["start"], segments[j]["end"], count,
                           segments[i]["text"].strip()))
         i = j + 1
@@ -81,6 +83,14 @@ def read_silences(path):
     return silences
 
 
+CJK = re.compile(r"[\u3040-\u30ff\u3400-\u9fff\uac00-\ud7af]")
+
+
+def word_count(text):
+    """Words, counting each Chinese/Japanese/Korean character as one."""
+    return len(CJK.findall(text)) + len(CJK.sub(" ", text).split())
+
+
 def find_text_in_silence(segments, silences, offset):
     """Flag segments with too little non-silent audio to hold their words.
 
@@ -93,7 +103,7 @@ def find_text_in_silence(segments, silences, offset):
         start, end = s["start"] - offset, s["end"] - offset
         silent = sum(max(0.0, min(end, b) - max(start, a)) for a, b in silences)
         voiced = (end - start) - silent
-        if voiced < MIN_VOICED_PER_WORD * max(len(s["text"].split()), 1):
+        if voiced < MIN_VOICED_PER_WORD * max(word_count(s["text"]), 1):
             flagged.append(s)
     return flagged
 

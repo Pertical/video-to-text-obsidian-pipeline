@@ -8,7 +8,7 @@ The output has the same shape as mlx-whisper's `--output-format json`
 Usage:
   python3 transcribe_faster_whisper.py <audio.wav> <out.json> \
       [--model large-v3-turbo] [--device cuda|cpu] [--compute-type float16|int8_float16|int8]
-      [--language en] [--no-vad]
+      [--language en] [--single-language] [--no-vad]
 """
 import argparse
 import json
@@ -25,18 +25,23 @@ def main():
     p.add_argument("--compute-type", default=None,
                    help="default: float16 on cuda, int8 on cpu")
     p.add_argument("--language", default=None, help="e.g. en; default: auto-detect")
+    p.add_argument("--single-language", action="store_true",
+                   help="detect the language once from the start instead of per window")
     p.add_argument("--no-vad", action="store_true",
                    help="disable the silence filter (keep it on unless it drops quiet speech)")
     args = p.parse_args()
 
     compute_type = args.compute_type or ("float16" if args.device == "cuda" else "int8")
     model = WhisperModel(args.model, device=args.device, compute_type=compute_type)
-    # condition_on_previous_text=False avoids decoder hallucination loops, and
-    # vad_filter skips silence, where Whisper tends to invent text;
-    # see references/transcription-commands.md.
+    # condition_on_previous_text=False avoids decoder hallucination loops,
+    # vad_filter skips silence, where Whisper tends to invent text, and
+    # multilingual re-detects the language per window: detecting it once from
+    # the opening small talk made Whisper translate a whole English meeting
+    # into Chinese. See references/transcription-commands.md.
     segments, info = model.transcribe(
         args.audio,
         language=args.language,
+        multilingual=args.language is None and not args.single_language,
         condition_on_previous_text=False,
         vad_filter=not args.no_vad,
     )
@@ -53,6 +58,7 @@ def main():
         "duration": info.duration,
         "model": args.model,
         "vad_filter": not args.no_vad,
+        "multilingual": args.language is None and not args.single_language,
         "segments": out_segments,
     }
     with open(args.out_json, "w", encoding="utf-8") as f:
