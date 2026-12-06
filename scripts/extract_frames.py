@@ -26,6 +26,7 @@ import argparse
 import os
 import re
 import subprocess
+import sys
 
 SHEET_COLS, SHEET_ROWS = 4, 4
 
@@ -33,13 +34,6 @@ SHEET_COLS, SHEET_ROWS = 4, 4
 def hms(seconds, sep=""):
     s = int(seconds)
     return f"{s // 3600:02d}{sep}{s % 3600 // 60:02d}{sep}{s % 60:02d}"
-
-
-def duration(video):
-    out = subprocess.run(
-        ["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", video],
-        check=True, capture_output=True, text=True).stdout
-    return float(out.strip())
 
 
 def scene_scores(video):
@@ -62,20 +56,19 @@ def scene_scores(video):
 
 def pick(scores, start, end, budget, min_gap, samples):
     scores = [(t, score) for t, score in scores if start <= t <= end]
-    chosen = []
+    scenes = []
     for t, score in sorted(scores, key=lambda x: -x[1]):
-        if len(chosen) >= budget or score <= 0:
+        if len(scenes) >= budget or score <= 0:
             break
-        if all(abs(t - c) >= min_gap for c, _ in chosen):
-            chosen.append((t, "scene"))
+        if all(abs(t - c) >= min_gap for c in scenes):
+            scenes.append(t)
     # Periodic samples catch slow changes (scrolling, gradual edits)
-    # and stretches where nothing scores high.
+    # and stretches where nothing scores high. They only need to stay
+    # clear of scene picks, not of each other.
     step = (end - start) / (samples + 1)
-    for i in range(1, samples + 1):
-        t = start + i * step
-        if all(abs(t - c) >= min_gap / 4 for c, _ in chosen):
-            chosen.append((t, "sampled"))
-    return sorted(chosen)
+    sampled = [start + i * step for i in range(1, samples + 1)]
+    sampled = [t for t in sampled if all(abs(t - c) >= min_gap / 4 for c in scenes)]
+    return sorted([(t, "scene") for t in scenes] + [(t, "sampled") for t in sampled])
 
 
 def main():
@@ -90,8 +83,12 @@ def main():
     args = p.parse_args()
 
     os.makedirs(args.out_dir, exist_ok=True)
-    total = duration(args.video)
     scores = scene_scores(args.video)
+    if not scores:
+        sys.exit(f"no video frames found in {args.video} (audio-only, or under half a second?); skip frame extraction")
+    # The last scored frame is where the video stream really ends; the
+    # container duration can be longer (audio outlasting video) or missing.
+    total = scores[-1][0]
     end = min(args.end, total) if args.end is not None else total
     chosen = pick(scores, args.start, end, args.budget, args.min_gap, args.samples)
 
@@ -102,8 +99,11 @@ def main():
             continue
         subprocess.run(
             ["ffmpeg", "-hide_banner", "-loglevel", "error", "-y", "-ss", f"{t:.3f}",
-             "-i", args.video, "-frames:v", "1", "-q:v", "3", path], check=True)
-        paths.append(path)
+             "-i", args.video, "-frames:v", "1", "-q:v", "3", path])
+        if os.path.exists(path):
+            paths.append(path)
+        else:
+            print(f"warning: no frame at {hms(t, ':')}, skipped", file=sys.stderr)
 
     per_sheet = SHEET_COLS * SHEET_ROWS
     for n, i in enumerate(range(0, len(paths), per_sheet), start=1):
@@ -127,7 +127,7 @@ def main():
         names = [os.path.basename(x) for x in batch]
         print(f"{os.path.basename(sheet)} (left to right, top to bottom): " + ", ".join(names))
 
-    print(f"duration {hms(total, ':')}, {len(scores)} frames scored, "
+    print(f"video ends {hms(total, ':')}, {len(scores)} frames scored, "
           f"{len(paths)} candidates written to {args.out_dir}")
 
 

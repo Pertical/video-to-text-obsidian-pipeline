@@ -9,9 +9,9 @@ of a terminal showing a fake API key (to exercise privacy screening).
 Needs macOS (`say`), ffmpeg, and Pillow. Usage:
   python3 make_demo_recording.py <output dir>   # writes <output dir>/demo-call.mp4
 """
+import argparse
 import os
 import subprocess
-import sys
 
 from PIL import Image, ImageDraw, ImageFont
 
@@ -56,6 +56,11 @@ SANS = "/System/Library/Fonts/Helvetica.ttc"
 MONO = "/System/Library/Fonts/Menlo.ttc"
 
 
+def concat_entry(path):
+    # ffmpeg concat lists quote paths with ' and escape embedded ones as '\''
+    return "file '" + path.replace("'", "'\\''") + "'\n"
+
+
 def run(*cmd):
     subprocess.run(cmd, check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
@@ -79,7 +84,9 @@ def render(kind, title, lines, path):
 
 
 def main():
-    out = os.path.abspath(sys.argv[1])
+    p = argparse.ArgumentParser(description="Build the synthetic demo recording.")
+    p.add_argument("out_dir")
+    out = os.path.abspath(p.parse_args().out_dir)
     work = os.path.join(out, "build")
     os.makedirs(work, exist_ok=True)
 
@@ -95,7 +102,7 @@ def main():
                 "-t", str(pause), "-c:a", "pcm_s16le", gap)
             parts.append(gap)
     with open(f"{work}/audio.txt", "w") as f:
-        f.writelines(f"file '{p}'\n" for p in parts)
+        f.writelines(concat_entry(part) for part in parts)
     audio = f"{work}/audio.wav"
     run("ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", f"{work}/audio.txt", "-c", "copy", audio)
     total = float(subprocess.run(
@@ -107,8 +114,8 @@ def main():
             path = f"{work}/slide{i}.png"
             render(kind, title, lines, path)
             end = SLIDES[i + 1][0] if i + 1 < len(SLIDES) else total
-            f.write(f"file '{path}'\nduration {end - start}\n")
-        f.write(f"file '{path}'\n")  # concat demuxer needs the last file repeated
+            f.write(concat_entry(path) + f"duration {end - start}\n")
+        f.write(concat_entry(path))  # concat demuxer needs the last file repeated
 
     run("ffmpeg", "-y", "-f", "concat", "-safe", "0", "-i", f"{work}/video.txt", "-i", audio,
         "-vf", "fps=10,format=yuv420p", "-c:v", "libx264", "-c:a", "aac", "-shortest",

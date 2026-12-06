@@ -6,7 +6,7 @@ Reads the JSON written by mlx-whisper (`--output-format json`) or by
 
   Raw Transcript.md          plain text, one paragraph per segment
   Timestamped Transcript.md  [HH:MM:SS] per segment (with speaker, if labeled)
-  Transcription Results.json copy of the input (structured results)
+  Transcription Results.json the input, with timestamps shifted by --offset
 
 It also flags likely hallucinations so they can be checked and noted in
 the metadata: runs of near-identical segments (decoder loops) and, given
@@ -27,7 +27,6 @@ import argparse
 import json
 import os
 import re
-import shutil
 
 LOOP_MIN_SEGMENTS = 4     # this many near-identical segments in a row...
 LOOP_MIN_SECONDS = 15.0   # ...spanning at least this long gets flagged,
@@ -101,6 +100,8 @@ def find_text_in_silence(segments, silences, offset):
     flagged = []
     for s in segments:
         start, end = s["start"] - offset, s["end"] - offset
+        if end <= start:  # zero-length segment: no span to measure
+            continue
         silent = sum(max(0.0, min(end, b) - max(start, a)) for a, b in silences)
         voiced = (end - start) - silent
         if voiced < MIN_VOICED_PER_WORD * max(word_count(s["text"]), 1):
@@ -131,9 +132,15 @@ def main():
     with open(os.path.join(args.out_dir, "Timestamped Transcript.md"), "w", encoding="utf-8") as f:
         for s in segments:
             f.write(f"[{hms(s['start'])}] {label(s)}{s['text'].strip()}\n")
-    results_path = os.path.join(args.out_dir, "Transcription Results.json")
-    if os.path.abspath(args.result_json) != os.path.abspath(results_path):
-        shutil.copyfile(args.result_json, results_path)
+    # Keep the JSON on the same timeline as the transcripts and frames.
+    for seg in result.get("segments", []):
+        for item in [seg] + (seg.get("words") or []):
+            for key in ("start", "end"):
+                if isinstance(item.get(key), (int, float)):
+                    item[key] += args.offset
+    result["offset"] = args.offset
+    with open(os.path.join(args.out_dir, "Transcription Results.json"), "w", encoding="utf-8") as f:
+        json.dump(result, f, ensure_ascii=False, indent=2)
 
     print(f"segments: {len(segments)}")
     if segments:

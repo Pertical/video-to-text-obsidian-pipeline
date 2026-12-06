@@ -59,9 +59,9 @@ Pick based on the platform check above. In all cases, prefer segment-level times
 Fastest, most natural fit — uses Apple's Metal/Neural Engine via MLX instead of emulating CUDA. If `mlx_whisper` isn't already importable in some environment, set one up (a small conda/venv env is fine; check first):
 
 ```bash
-python3 -c "import mlx_whisper" 2>/dev/null || \
-  (conda create -n whisper-transcribe python=3.11 -y && \
-   conda run -n whisper-transcribe pip install mlx-whisper)
+conda run -n whisper-transcribe python -c "import mlx_whisper" 2>/dev/null || \
+  { conda env list | grep -q '^whisper-transcribe ' || conda create -n whisper-transcribe python=3.11 -y; \
+    conda run -n whisper-transcribe pip install mlx-whisper; }
 ```
 
 Transcribe:
@@ -134,7 +134,7 @@ python3 <skill dir>/scripts/write_transcripts.py "<result>.json" "<attachments d
   --silence-log "<output dir>/silence.log" [--offset <seconds trimmed from start>]
 ```
 
-This writes `Raw Transcript.md`, `Timestamped Transcript.md` (`[HH:MM:SS]` per segment, with speaker labels if you ran `references/diarization.md`), and `Transcription Results.json` into the attachments folder. It prints the segment count, speech span, and language, plus two checks: runs of near-identical segments (decoder loops) and segments that start in, and mostly sit inside, silent audio. Listen to or skip flagged stretches, keep their content out of the note, and mention them in the metadata. Copy that summary into the `Transcription Metadata` note together with the model/settings and the file-vs-content duration from step 2.
+This writes `Raw Transcript.md`, `Timestamped Transcript.md` (`[HH:MM:SS]` per segment, with speaker labels if you ran `references/diarization.md`), and `Transcription Results.json` (the full results, with timestamps shifted by `--offset` and the offset recorded) into the attachments folder. It prints the segment count, speech span, and language, plus two checks: runs of near-identical segments (decoder loops) and segments with too little non-silent audio to hold their words (under 0.05 s per word; Chinese, Japanese, and Korean characters count as words), which is what text invented over silence looks like. Listen to or skip flagged stretches, keep their content out of the note, and mention them in the metadata. Copy that summary into the `Transcription Metadata` note together with the model/settings and the file-vs-content duration from step 2.
 
 ## 5. Extract candidate frames (any platform, needs `ffmpeg`)
 
@@ -144,7 +144,7 @@ python3 <skill dir>/scripts/extract_frames.py "<input video>" "<frames dir>" [--
 
 Pass `--start`/`--end` with the real-content range from step 2 (the same range you trimmed the audio to); otherwise samples land in the dead lead-in or tail. On a 3-hour recording with a 65-minute dead tail, a third of the samples would have been empty desktop.
 
-The script scores every frame for visual change once (on a downscaled 2 fps copy, so it's fast: about 15 s for a 39-minute 720p recording). It keeps the 40 biggest changes, spaced at least 20 s apart, plus 20 evenly spaced samples, and extracts those at full resolution as `scene_HHMMSS.jpg` / `sampled_HHMMSS.jpg`. The timestamps match the `[HH:MM:SS]` in the timestamped transcript. Timestamps are relative to the original file, so a `-ss` trim in step 2 needs no offset here.
+The script scores every frame for visual change once (on a downscaled 2 fps copy, so it's fast: about 15 s for a 39-minute 720p recording). It keeps up to 40 of the biggest changes, spaced at least 20 s apart, plus up to 20 evenly spaced samples (samples within 5 s of a kept change are dropped, so short recordings get fewer), and extracts those at full resolution as `scene_HHMMSS.jpg` / `sampled_HHMMSS.jpg`. The timestamps match the `[HH:MM:SS]` in the timestamped transcript. Timestamps are relative to the original file, so a `-ss` trim in step 2 needs no offset here.
 
 It uses a fixed budget instead of a threshold because no single threshold works across recordings. In testing, moving between slides in the same template scored about 0.07, while a real 39-minute screen recording (scrolling documents, a webcam tile, window switches) had 787 frames above 0.05 and 33 above 0.3. Raise `--budget` and `--samples` for long, visually busy recordings (e.g. a 3-hour lecture with many slides); lower `--min-gap` for fast slide decks.
 
