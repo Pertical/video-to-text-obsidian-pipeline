@@ -87,10 +87,10 @@ The mlx-whisper JSON lands in `<output dir>/<audio basename>.json`; hand that to
 
 ### NVIDIA GPU (Linux/Windows with CUDA) → `faster-whisper`
 
-Use the bundled script, which writes the same JSON shape as mlx-whisper (a venv works as well as conda; check for an existing one first):
+Use the bundled script, which writes the same JSON shape as mlx-whisper (a venv works as well as conda; check for an existing one first). It needs faster-whisper 1.1 or newer for the `large-v3-turbo` model name and per-window language detection:
 
 ```bash
-python3 -c "import faster_whisper" 2>/dev/null || pip install faster-whisper
+python3 -c "import faster_whisper" 2>/dev/null || pip install "faster-whisper>=1.1"
 python3 <skill dir>/scripts/transcribe_faster_whisper.py "<audio>.wav" "<output dir>/result.json" \
   --model large-v3-turbo --device cuda
 ```
@@ -102,6 +102,8 @@ pip install nvidia-cublas-cu12 "nvidia-cudnn-cu12==9.*"
 export LD_LIBRARY_PATH=$(python3 -c "import nvidia.cublas.lib, nvidia.cudnn.lib; print(nvidia.cublas.lib.__path__[0] + ':' + nvidia.cudnn.lib.__path__[0])")
 ```
 
+That's for Linux, where this was tested. On Windows, the same libraries must be on `PATH` instead; see the faster-whisper README's GPU section.
+
 (`--compute-type int8_float16` if VRAM is tight; add `--language <code>` when known.) On an RTX 4070 Ti, large-v3-turbo transcribed a 39-minute meeting in 25 s. The script sets `condition_on_previous_text=False`, turns on faster-whisper's built-in silence filter (`vad_filter`), and prints segments as it goes, so progress is visible on long files. In testing, the silence filter removed all invented text over a pause without losing speech. Pass `--no-vad` only if it's dropping quiet speech, e.g. a faint far-end voice on a call.
 
 ### CPU-only fallback (any platform) → `faster-whisper` on CPU
@@ -109,6 +111,7 @@ export LD_LIBRARY_PATH=$(python3 -c "import nvidia.cublas.lib, nvidia.cudnn.lib;
 `faster-whisper` on CPU with `int8` (the script's CPU default) is meaningfully faster than the reference `openai-whisper` implementation and works fine as a universal fallback:
 
 ```bash
+python3 -c "import faster_whisper" 2>/dev/null || pip install "faster-whisper>=1.1"
 python3 <skill dir>/scripts/transcribe_faster_whisper.py "<audio>.wav" "<output dir>/result.json" \
   --model large-v3-turbo --device cpu
 ```
